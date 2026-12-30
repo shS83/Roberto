@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Python-generated files
 __pycache__/
 *.py[oc]
@@ -7,4 +8,11 @@ wheels/
 *.egg-info
 
 # Virtual environments
+=======
+scheduler.db
+__pycache__
+*.py[cod]
+.idea
+.env
+>>>>>>> f2d330037f52bbf676ee98ef573674241a38e88e
 .venv

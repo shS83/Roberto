@@ -1,11 +1,16 @@
 [project]
+<<<<<<< HEAD
 name = "coop-scheduler"
+=======
+name = "roberto"
+>>>>>>> f2d330037f52bbf676ee98ef573674241a38e88e
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 authors = [
     { name = "Santeri Saarinen", email = "shs.is.acrux@gmail.com" }
 ]
+<<<<<<< HEAD
 requires-python = ">=3.13"
 dependencies = [
     "flask>=3.0,<4",
@@ -17,4 +22,16 @@ coop-scheduler = "coop_scheduler:main"
 
 [build-system]
 requires = ["uv_build>=0.12.17,<0.13.0"]
+=======
+requires-python = ">=3.15"
+dependencies = [
+    "flask>=3.0,<4",
+]
+
+[project.scripts]
+roberto = "roberto:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+>>>>>>> f2d330037f52bbf676ee98ef573674241a38e88e
 build-backend = "uv_build"

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="fi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Co-op Scheduler</title>
+
+    <!-- Tyylit -->
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #151e2b;
+        color: #dce7f1;
+        font: 16px system-ui;
+        margin: 0;
+      }
+      main {
+        max-width: 1100px;
+        margin: auto;
+        padding: 24px;
+      }
+      h1 {
+        color: #8cff75;
+        text-shadow: 0 0 18px #65ff6570;
+      }
+      button,
+      input {
+        font: inherit;
+        border: 1px solid #43556a;
+        border-radius: 8px;
+        padding: 10px;
+        background: #202d3e;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        color: #a0ff8d;
+        border-color: #65a85c;
+      }
+      button:hover {
+        box-shadow: 0 0 12px #65ff6555;
+      }
+      header,
+      nav {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin: 15px 0;
+      }
+      #calendar {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 5px;
+      }
+      .day {
+        background: #202b3b;
+        border: 1px solid #34445a;
+        border-radius: 8px;
+        min-height: 110px;
+        padding: 8px;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+      .today {
+        border-color: #8cff75;
+      }
+      .event {
+        display: block;
+        width: 100%;
+        text-align: left;
+        font-size: 12px;
+        margin: 4px 0;
+        padding: 5px;
+        border-left: 4px solid var(--c);
+        color: #e8f4ff;
+      }
+      dialog {
+        background: #202b3b;
+        color: inherit;
+        border: 1px solid #65a85c;
+        border-radius: 14px;
+        max-width: 95vw;
+      }
+      dialog form,
+      #auth {
+        display: grid;
+        gap: 10px;
+      }
+      #auth {
+        max-width: 350px;
+      }
+      .muted {
+        color: #9baec3;
+      }
+      #error {
+        color: #ff9b9b;
+        white-space: pre-wrap;
+      }
+      @media (max-width: 600px) {
+        main {
+          padding: 10px;
+        }
+        .day {
+          padding: 3px;
+          min-height: 80px;
+        }
+        .event {
+          font-size: 10px;
+          padding: 2px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>CO-OP // SCHEDULER</h1>
+      <p class="muted">Wife has root privileges.</p>
+      <div id="error"></div>
+
+      <!-- Kirjautuminen ja rekisteröityminen -->
+      <section id="auth">
+        <input id="name" placeholder="Käyttäjänimi" />
+        <input id="password" type="password" placeholder="Salasana" />
+        <input id="code" type="password" placeholder="SUDO-koodi (vain vaimo)" />
+        <button onclick="auth('login')">Kirjaudu</button>
+        <button onclick="auth('register')">Rekisteröidy</button>
+      </section>
+
+      <!-- Kalenteri ja navigointi -->
+      <section id="app" hidden>
+        <header>
+          <span id="identity"></span>
+          <button onclick="act('logout', {})">Kirjaudu ulos</button>
+          <button onclick="edit()">+ Varaa</button>
+        </header>
+        <nav>
+          <button onclick="shift(-1)">‹</button>
+          <strong id="month"></strong>
+          <button onclick="shift(1)">›</button>
+          <button
+            onclick="
+              weekly = !weekly;
+              render();
+            "
+          >
+            Kuukausi / viikko
+          </button>
+        </nav>
+        <div id="calendar"></div>
+      </section>
+
+      <!-- Varauksen tiedot -->
+      <dialog id="modal">
+        <form onsubmit="save(event)">
+          <h2>Varaus</h2>
+          <input id="title" required placeholder="Esim. Dark Souls III co-op" />
+          <label>
+            Alkaa
+            <input id="start" type="datetime-local" required />
+          </label>
+          <label>
+            Päättyy
+            <input id="end" type="datetime-local" required />
+          </label>
+          <button>Tallenna</button>
+          <button type="button" id="del" onclick="removeBooking()">Poista</button>
+          <button type="button" onclick="modal.close()">Sulje</button>
+        </form>
+      </dialog>
+    </main>
+
+    <!-- JavaScript -->
+    <script>
+      const $ = (id) => document.getElementById(id),
+        modal = $("modal");
+      let state = {},
+        date = new Date(),
+        weekly = false,
+        selected = null;
+      const csrf = {{ csrf|tojson }};
+      const daystr = (d) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+      // Palvelinpyynnöt
+      async function api(a, d) {
+        let r = await fetch(
+          "/api/" + a,
+          d === undefined
+            ? {}
+            : {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-CSRF": csrf },
+                body: JSON.stringify(d)
+              }
+        );
+        let j = await r.json();
+        if (j.error) throw Error(j.error);
+        return j;
+      }
+
+      async function refresh() {
+        state = await api("state");
+        $("auth").hidden = !!state.user;
+        $("auth").style.display = state.user ? "none" : "grid";
+        $("app").hidden = !state.user;
+        $("identity").textContent = (state.user || "") + (state.admin ? " [SUDO]" : "");
+        render();
+      }
+
+      async function act(a, d) {
+        try {
+          await api(a, d);
+          $("error").textContent = "";
+          modal.close();
+          await refresh();
+        } catch (e) {
+          $("error").textContent = e.message;
+          alert(e.message);
+        }
+      }
+
+      // Kirjautuminen ja rekisteröityminen
+      function auth(a) {
+        act(a, {
+          name: $("name").value,
+          password: $("password").value,
+          code: $("code").value
+        });
+      }
+
+      // Kalenterin selaus ja piirto
+      function shift(n) {
+        if (weekly) date.setDate(date.getDate() + 7 * n);
+        else date = new Date(date.getFullYear(), date.getMonth() + n, 1);
+        render();
+      }
+      function render() {
+        let cal = $("calendar");
+        cal.replaceChildren();
+        $("month").textContent = date.toLocaleDateString("fi", {
+          month: "long",
+          year: "numeric",
+          ...(weekly ? { day: "numeric" } : {})
+        });
+        for (let w of ["Ma", "Ti", "Ke", "To", "Pe", "La", "Su"]) {
+          let h = document.createElement("span");
+          h.textContent = w;
+          cal.append(h);
+        }
+        let d = weekly
+          ? new Date(date)
+          : new Date(date.getFullYear(), date.getMonth(), 1);
+        d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+        for (let i = 0; i < (weekly ? 7 : 42); i++) {
+          let k = daystr(d),
+            cell = document.createElement("div");
+          cell.className = "day" + (k === daystr(new Date()) ? " today" : "");
+          cell.textContent = d.getDate();
+          cell.onclick = () => edit(null, k);
+          for (let b of state.bookings || []) {
+            if (b.start < k + "T24:00" && b.end > k + "T00:00") {
+              let btn = document.createElement("button");
+              btn.className = "event";
+              btn.style.setProperty(
+                "--c",
+                `hsl(${[...b.owner].reduce((a, c) => a + c.charCodeAt(0) * 17, 0) % 360} 80% 65%)`
+              );
+              btn.textContent = b.start.slice(11) + " " + b.title + " · " + b.owner;
+              btn.onclick = (e) => {
+                e.stopPropagation();
+                if (state.admin || b.owner === state.user) edit(b);
+                else alert(b.title + "\n" + b.start + " – " + b.end);
+              };
+              cell.append(btn);
+            }
+          }
+          cal.append(cell);
+          d.setDate(d.getDate() + 1);
+        }
+      }
+
+      // Varausten muokkaus, tallennus ja poisto
+      function edit(b = null, k = daystr(new Date())) {
+        selected = b;
+        $("title").value = b?.title || "";
+        $("start").value = b?.start || k + "T18:00";
+        $("end").value = b?.end || k + "T20:00";
+        $("del").hidden = !b;
+        modal.showModal();
+      }
+
+      function save(e) {
+        e.preventDefault();
+        if (
+          state.admin &&
+          !confirm("SUDO: päällekkäiset varaukset poistetaan. Jatketaanko?")
+        )
+          return;
+        act("book", {
+          id: selected?.id,
+          title: $("title").value,
+          start: $("start").value,
+          end: $("end").value
+        });
+      }
+
+      function removeBooking() {
+        if (confirm("Poistetaanko varaus?")) act("delete", { id: selected.id });
+      }
+      refresh();
+    </script>
+  </body>
+</html>

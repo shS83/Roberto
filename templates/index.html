@@ -112,6 +112,41 @@
           padding: 2px;
         }
       }
+
+      #account {
+        width: 430px;
+        overflow-wrap: anywhere;
+      }
+      #account form,
+      #account label {
+        display: grid;
+        gap: 9px;
+        min-width: 0;
+      }
+      #account input,
+      #account select {
+        min-width: 0;
+        width: 100%;
+      }
+      #account select {
+        background: #151e2b;
+        color: inherit;
+        padding: 10px;
+        font: inherit;
+      }
+      #account [hidden] {
+        display: none;
+      }
+      #removeUser {
+        color: #ffabb2;
+        border-color: #cc5160;
+      }
+      #accountError {
+        color: #ffabb2;
+      }
+      .queen {
+        color: #ffcc78;
+      }
     </style>
   </head>
   <body>
@@ -124,7 +159,11 @@
       <section id="auth">
         <input id="name" placeholder="Käyttäjänimi" />
         <input id="password" type="password" placeholder="Salasana" />
-        <input id="code" type="password" placeholder="SUDO-koodi (vain vaimo)" />
+        <input
+          id="code"
+          type="password"
+          placeholder="Vahvistuskoodi (roberto / vaimo)"
+        />
         <button onclick="auth('login')">Kirjaudu</button>
         <button onclick="auth('register')">Rekisteröidy</button>
       </section>
@@ -133,6 +172,8 @@
       <section id="app" hidden>
         <header>
           <span id="identity"></span>
+          <button onclick="openAccount()">Oma tili</button>
+          <button id="users" hidden onclick="openAccount(true)">Käyttäjät</button>
           <button onclick="act('logout', {})">Kirjaudu ulos</button>
           <button onclick="edit()">+ Varaa</button>
         </header>
@@ -170,6 +211,47 @@
           <button type="button" onclick="modal.close()">Sulje</button>
         </form>
       </dialog>
+
+      <!-- Oma tili ja kuningattaren käyttäjähallinta -->
+      <dialog id="account">
+        <form id="settings">
+          <h2 id="heading">Oma tili</h2>
+          <label id="choose">
+            Käyttäjä
+            <select id="target"></select>
+          </label>
+          <label>
+            Oma nykyinen salasanasi
+            <input
+              type="password"
+              id="current"
+              required
+              autocomplete="current-password"
+            />
+          </label>
+          <label>
+            Uusi salasana valitulle tilille
+            <input
+              type="password"
+              id="newPassword"
+              minlength="8"
+              maxlength="256"
+              required
+              autocomplete="new-password"
+            />
+          </label>
+          <label>
+            Toista uusi salasana
+            <input type="password" id="repeat" required autocomplete="new-password" />
+          </label>
+          <div role="alert" id="accountError"></div>
+          <button>Vaihda salasana</button>
+          <button type="button" id="removeUser" hidden>
+            Poista käyttäjä ja varaukset
+          </button>
+          <button type="button" onclick="$('account').close()">Sulje</button>
+        </form>
+      </dialog>
     </main>
 
     <!-- JavaScript -->
@@ -184,6 +266,85 @@
       const daystr = (d) =>
         `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
+      // Salasanat ja käyttäjätilien poistaminen
+      let accounts = [];
+      async function openAccount(manage = false) {
+        try {
+          accounts = manage ? (await api("users")).users : [{ name: state.user }];
+          $("heading").textContent = manage
+            ? "👑 Käyttäjähallinta"
+            : "Oma tili · " + state.user;
+          $("choose").hidden = !manage;
+          $("target").replaceChildren(
+            ...accounts.map(
+              (u) => new Option(u.name + " · " + u.total + " varausta", u.name)
+            )
+          );
+          $("target").value = state.user;
+          $("target").onchange();
+          $("account").showModal();
+        } catch (e) {
+          alert(e.message);
+        }
+      }
+
+      function clearPasswords() {
+        for (const key of ["current", "newPassword", "repeat"]) $(key).value = "";
+        $("accountError").textContent = "";
+      }
+
+      $("account").onclose = clearPasswords;
+      $("target").onchange = () => {
+        clearPasswords();
+        $("removeUser").hidden =
+          state.role !== "root" || $("target").value === state.user;
+      };
+
+      async function updateAccount(remove) {
+        const target = $("target").value;
+        const total = accounts.find((u) => u.name === target).total;
+        const password = $("newPassword").value;
+        if (!$("current").reportValidity()) return;
+        if (remove) {
+          if (
+            !confirm(
+              "Poistetaanko käyttäjä " +
+                target +
+                " ja kaikki hänen varauksensa (" +
+                total +
+                " kpl)? Poistoa ei voi perua."
+            )
+          )
+            return;
+        } else if (password !== $("repeat").value) {
+          $("accountError").textContent = "Salasanat eivät täsmää.";
+          return;
+        }
+        try {
+          await api(remove ? "remove_user" : "password", {
+            target,
+            total,
+            current: $("current").value,
+            new: remove ? "" : password
+          });
+          $("account").close();
+          await refresh();
+          alert(
+            remove
+              ? "Käyttäjä poistettu."
+              : "Salasana vaihdettu tilille " + target + "."
+          );
+        } catch (e) {
+          $("accountError").textContent = e.message;
+        }
+      }
+
+      $("settings").onsubmit = (e) => {
+        e.preventDefault();
+        updateAccount(false);
+      };
+      $("removeUser").onclick = () => updateAccount(true);
+
       // Palvelinpyynnöt
       async function api(a, d) {
         let r = await fetch(
@@ -197,7 +358,10 @@
               }
         );
         let j = await r.json();
-        if (j.error) throw Error(j.error);
+        if (j.error) {
+          if (r.status === 401 && a !== "login") location.reload();
+          throw Error(j.error);
+        }
         return j;
       }
 
@@ -206,13 +370,23 @@
         $("auth").hidden = !!state.user;
         $("auth").style.display = state.user ? "none" : "grid";
         $("app").hidden = !state.user;
-        $("identity").textContent = (state.user || "") + (state.admin ? " [SUDO]" : "");
+        $("identity").textContent =
+          (state.user || "") +
+          (state.role === "root"
+            ? " 👑 Queen of Hearts"
+            : state.admin
+              ? " [SUDO]"
+              : "");
+        $("identity").classList.toggle("queen", state.role === "root");
+        $("users").hidden = state.role !== "root";
         render();
       }
 
       async function act(a, d) {
         try {
           await api(a, d);
+          $("password").value = "";
+          $("code").value = "";
           $("error").textContent = "";
           modal.close();
           await refresh();
@@ -271,7 +445,12 @@
               btn.textContent = b.start.slice(11) + " " + b.title + " · " + b.owner;
               btn.onclick = (e) => {
                 e.stopPropagation();
-                if (state.admin || b.owner === state.user) edit(b);
+                if (
+                  (state.admin && b.owner !== "vaimo") ||
+                  state.role === "root" ||
+                  b.owner === state.user
+                )
+                  edit(b);
                 else alert(b.title + "\n" + b.start + " – " + b.end);
               };
               cell.append(btn);
